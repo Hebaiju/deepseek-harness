@@ -95,6 +95,18 @@ export function apply(ctx: ClientContext): void {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
     archiveSession: async (sessionId) => { await ctx.workspaces.archiveSession(sessionId) },
+    deleteSession: async (sessionId) => {
+      // Row → session-face hop: deletion is a per-session verb (ISession),
+      // like rename; the binding resolves any listed session, live or cold.
+      const session = ctx.sessions.binding(sessionId)?.session
+      if (session === undefined) throw new Error(`unknown session "${sessionId}"`)
+      const result = await session.delete()
+      if (!result.ok) throw new Error(result.error.message)
+      // A deleted current selection clears into the New Session view state,
+      // then the baseline refresh drops the removed row from the list.
+      if (ctx.sessions.list.getSnapshot().current === sessionId) ctx.sessions.clear()
+      await ctx.sessions.refresh()
+    },
     insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
       await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },

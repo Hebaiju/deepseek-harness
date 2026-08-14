@@ -2506,6 +2506,27 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         }
         return ok(request, { accepted: true as const })
       },
+      delete: (request) => {
+        const id = request.payload.sessionId
+        if (!sessions.some(summary => summary.sessionId === id)) {
+          return err(request, {
+            code: 'session-not-found',
+            message: `no fixture session ${id}`,
+            details: { sessionId: id },
+          })
+        }
+        for (let i = sessions.length - 1; i >= 0; i--) {
+          const summary = sessions[i]
+          if (summary === undefined || summary.sessionId !== id) continue
+          sessions.splice(i, 1)
+        }
+        for (const workspace of workspaces) {
+          const at = workspace.sessionIds.indexOf(id)
+          if (at !== -1) workspace.sessionIds.splice(at, 1)
+        }
+        emitHost({ type: 'host/session-removed', sessionId: id })
+        return ok(request, { deleted: true as const })
+      },
     },
     subagents: {
       list: request => ok(request, { entries: [], parentAvailable: true }),
@@ -3089,6 +3110,7 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'session.attachment': return this.api.sessions.attachment(request)
       case 'session.updateQueue': return this.api.sessions.updateQueue(request)
       case 'session.cancel': return this.api.sessions.cancel(request)
+      case 'session.delete': return this.api.sessions.delete(request)
       case 'subagent.list': return this.api.subagents.list(request)
       case 'subagent.history': return this.api.subagents.history(request)
       case 'subagent.prompt': return this.api.subagents.prompt(request, signal)

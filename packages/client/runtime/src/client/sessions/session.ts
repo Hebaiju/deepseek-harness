@@ -330,6 +330,19 @@ export class Session implements SessionFace {
   }
 
   /**
+   * Permanently delete this session's durable log on the host. A session
+   * still attached to a live agent fails with `session-live`; stop it first.
+   * @returns the delete result (the caller refreshes the list on success).
+   */
+  async delete(): Promise<RpcResult<{ deleted: true }>> {
+    try {
+      return (await this.api.sessions.delete({ sessionId: this.sessionId })).result
+    } catch (error) {
+      return transportError(error)
+    }
+  }
+
+  /**
    * Rename: contract session.rename 1:1. On success settle the 'title'
    * projection cell from the response's `{title, seq}` under the store's
    * higher-seq-wins rule (the push frame arriving later is a no-op replay),

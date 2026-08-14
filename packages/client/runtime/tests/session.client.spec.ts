@@ -662,6 +662,18 @@ describe('remaining branches', () => {
     expect(session.getSnapshot().promptError).toMatchObject({ op: 'stop', error: { code: 'agent-busy' } })
   })
 
+  it('delete forwards to session.delete and folds a transport throw to internal', async () => {
+    const { api, session } = makeSession()
+    const deleted = await session.delete()
+    expect(deleted).toMatchObject({ ok: true, value: { deleted: true } })
+    expect(api.callsOf('session.delete')).toEqual([{ sessionId: SID }])
+
+    api.onDelete = () => Promise.reject(new Error('delete wire down'))
+    const failed = await session.delete()
+    expect(failed.ok).toBe(false)
+    if (!failed.ok) expect(failed.error.code).toBe('internal')
+  })
+
   it('loadOlder guards: not-open/no-hasMore no-op, err result kept window, empty page updates hasMore, throw fail-soft', async () => {
     const { api, session } = makeSession()
     await session.loadOlder() // cold: no-op, zero calls

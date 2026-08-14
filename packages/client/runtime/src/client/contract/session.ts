@@ -68,6 +68,13 @@ export interface ISession {
    */
   rename(title: string): Promise<RpcResult<{ title: string; seq: number }>>
   /**
+   * Permanently delete this session's durable log on the host. A session
+   * still attached to a live agent fails with `session-live`; stop it first.
+   * @returns deletion acceptance, or the business error (the caller refreshes
+   *   the list so the removed row disappears).
+   */
+  delete(): Promise<RpcResult<{ deleted: true }>>
+  /**
    * Extend the history window backwards (older messages pagination).
    * @returns completion; failures land in snapshot.openState/loadingOlder.
    */

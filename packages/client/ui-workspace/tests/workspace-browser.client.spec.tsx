@@ -76,6 +76,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     renameWorkspace: vi.fn(async () => {}),
     deleteWorkspace: vi.fn(async () => {}),
     archiveSession: vi.fn(async () => {}),
+    deleteSession: vi.fn(async () => {}),
     insertWorkspaceBefore: vi.fn(async () => {}),
     insertSessionBefore: vi.fn(async () => {}),
     createWorkspace: vi.fn(async () => workspace('created', [])),
@@ -355,6 +356,44 @@ describe('WorkspaceBrowser', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('deletes a session through the confirm dialog and closes once the row is gone', async () => {
+    const deleteSession = vi.fn(async () => {})
+    const b = mount({
+      useSessions: hook(sessionState([summary('gone-s', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['gone-s'])])),
+      deleteSession,
+    })
+    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(screen.getByRole('button', { name: '会话“gone-s”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除会话' }))
+    // The confirmation dialog describes the irreversible deletion and its
+    // confirm button commits it.
+    expect(screen.getByText(/永久删除会话/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }))
+    expect(deleteSession).toHaveBeenCalledWith(sid('gone-s'))
+    // The committed dialog stays pending until the refreshed list drops the
+    // deleted row, then closes.
+    await Promise.resolve()
+    expect(screen.getByRole('button', { name: '删除会话' })).toBeTruthy()
+    rerender(b, { useSessions: hook(sessionState([])) })
+    expect(screen.queryByRole('button', { name: '删除会话' })).toBeNull()
+  })
+
+  it('keeps the delete dialog open and shows the error when deletion rejects', async () => {
+    const deleteSession = vi.fn(async () => { throw new Error('delete exploded') })
+    mount({
+      useSessions: hook(sessionState([summary('err-s', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['err-s'])])),
+      deleteSession,
+    })
+    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(screen.getByRole('button', { name: '会话“err-s”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }))
+    await waitFor(() => { expect(screen.getByText('delete exploded')).toBeTruthy() })
+    expect(screen.getByRole('button', { name: '删除会话' })).toBeTruthy()
   })
 
   it('renders a fork child as a top-level row without a session twist', () => {

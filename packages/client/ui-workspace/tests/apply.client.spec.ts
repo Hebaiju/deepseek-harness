@@ -30,17 +30,22 @@ async function bench() {
     value: { items: [{ sessionId: 'session' as never, snippet: 'match' }], hasMore: false },
   }))
   const renameSession = vi.fn(async (title: string) => ({ ok: true, value: { title, seq: 1 } }))
-  const binding = vi.fn(() => ({ session: { rename: renameSession } }))
+  const deleteSession = vi.fn(async () => ({ ok: true, value: { deleted: true } }))
+  const binding = vi.fn(() => ({ session: { rename: renameSession, delete: deleteSession } }))
   const fork = vi.fn(async () => 'forked' as never)
+  const refresh = vi.fn(async () => {})
+  let current: unknown
+  const list = { getSnapshot: () => ({ current }) }
+  const setCurrent = (id: unknown): void => { current = id }
   ctx.provide('workspaces', {
     create, startSession, rename, insertSessionBefore,
   } as never)
-  ctx.provide('sessions', { open, clear, search, searchResultLimit: 20, binding, fork } as never)
+  ctx.provide('sessions', { open, clear, search, searchResultLimit: 20, binding, fork, list, refresh } as never)
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
   return {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, startSession, rename,
-    insertSessionBefore, open, clear, search, renameSession, binding, fork,
+    insertSessionBefore, open, clear, search, renameSession, deleteSession, binding, fork, refresh, setCurrent,
   }
 }
 
@@ -113,6 +118,40 @@ describe('ui-workspace apply', () => {
     const picker = (b.slots.entries('conversation.hero.workspace')[0]!.inject as () => WorkspacePickerInjected)()
     await picker.createWorkspace({ path: '/tmp/project' })
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
+  })
+
+  it('deletes a session through the binding and refreshes the list', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    await browser.deleteSession('session' as never)
+    expect(b.binding).toHaveBeenCalledWith('session')
+    expect(b.deleteSession).toHaveBeenCalled()
+    expect(b.refresh).toHaveBeenCalled()
+    // A deleted non-current selection does not clear the view.
+    expect(b.clear).not.toHaveBeenCalled()
+  })
+
+  it('clears the current selection when the deleted session was current', async () => {
+    const b = await bench()
+    b.setCurrent('session')
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    await browser.deleteSession('session' as never)
+    expect(b.clear).toHaveBeenCalled()
+  })
+
+  it('propagates a delete refusal from the session face', async () => {
+    const b = await bench()
+    b.deleteSession.mockResolvedValueOnce({
+      ok: false as const, error: { code: 'session-live', message: 'nope', details: { sessionId: 'session' } },
+    } as never)
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    await expect(browser.deleteSession('session' as never)).rejects.toThrow('nope')
   })
 
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {

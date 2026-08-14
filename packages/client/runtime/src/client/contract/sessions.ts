@@ -74,6 +74,13 @@ export interface ISessions {
   /** Clear the current selection into the no-session view state. */
   clear(): void
   /**
+   * Refresh the real Session baseline, reusing an in-flight pull. Callers
+   * that removed a session on the host (deletion) use this so the removed
+   * row drops out of the list without waiting for a host frame.
+   * @returns completion of the current or newly started baseline pull.
+   */
+  refresh(): Promise<void>
+  /**
    * Search the Host's visible message-content index. Results stay
    * request-local; the list snapshot remains the metadata authority.
    * @param query - non-blank literal phrase.
