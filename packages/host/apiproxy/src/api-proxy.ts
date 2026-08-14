@@ -2631,6 +2631,84 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         agent.cancel({ kind: 'user' }, { keepInbox: true })
         return Promise.resolve(ok(request, { accepted: true as const }))
       },
+
+      async delete(request) {
+        const { sessionId } = request.payload
+        // Dispose a live agent first so deletion is hot: the agent's teardown
+        // stops the loop, removes the session from the store (emitting
+        // session/disposed → host/session-removed to clients), and flushes
+        // final events. A running turn is aborted as interrupted — deletion
+        // is destructive by contract.
+        if (ctx.agents.get(sessionId) !== undefined || ctx.sessions.get(sessionId) !== undefined) {
+          const loop = ctx.get('agentLoop')
+          if (loop === undefined) {
+            return err(request, {
+              code: 'session-live',
+              message: `session "${sessionId}" is still attached and this deployment mounts no agent-loop service to stop it`,
+              details: { sessionId },
+            })
+          }
+          try {
+            await loop.disposeAgent(sessionId)
+          } catch (error: unknown) {
+            return err(request, {
+              code: 'internal',
+              message: `failed to stop session "${sessionId}" before deleting: ${String(error)}`,
+              details: {},
+            })
+          }
+          if (ctx.agents.get(sessionId) !== undefined || ctx.sessions.get(sessionId) !== undefined) {
+            return err(request, {
+              code: 'session-live',
+              message: `session "${sessionId}" is still attached and could not be stopped`,
+              details: { sessionId },
+            })
+          }
+        }
+        const persistence = ctx.get('sessionPersistence')
+        if (persistence === undefined) {
+          return err(request, {
+            code: 'internal',
+            message: 'session deletion is unavailable: this deployment mounts no session persistence service',
+            details: {},
+          })
+        }
+        const headers = await persistence.listSnapshots()
+        if (!headers.some(snapshot => snapshot.header.id === sessionId)) {
+          return err(request, {
+            code: 'session-not-found',
+            message: `session "${sessionId}" not found in persistence`,
+            details: { sessionId },
+          })
+        }
+        try {
+          await persistence.delete(sessionId)
+        } catch (error: unknown) {
+          return err(request, {
+            code: 'internal',
+            message: `failed to delete session "${sessionId}": ${String(error)}`,
+            details: {},
+          })
+        }
+        // Drop the deleted session from workspace accounting and the archive
+        // set so no stale reference outlives its log; stale accounting
+        // self-prunes on the next workspace mutation, so a cleanup failure is
+        // not fatal to the deletion.
+        const workspaces = ctx.get('workspaceRegistry')
+        if (workspaces !== undefined) {
+          try {
+            for (const workspace of workspaces.list()) {
+              if (workspace.sessionIds.includes(sessionId)) {
+                await workspace.detachSession(sessionId)
+              }
+            }
+            await workspaces.unarchiveSession(sessionId)
+          } catch {
+            // Stale workspace/archive references self-prune on later mutations.
+          }
+        }
+        return ok(request, { deleted: true as const })
+      },
     },
 
     subagents: {

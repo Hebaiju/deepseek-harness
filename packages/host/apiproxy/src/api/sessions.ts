@@ -370,4 +370,14 @@ export interface SessionsApi {
    */
   cancel(request: RpcRequest<{ sessionId: SessionId }>): Promise<RpcResponse<{ accepted: true }>>
 
+  /**
+   * Permanently deletes a session's durable log from session persistence and
+   * drops its workspace accounting. A session still attached to a live agent
+   * is stopped first (its loop cancels as interrupted, and clients receive
+   * `host/session-removed`); an unknown session fails with
+   * `session-not-found`. The deleted session disappears from `list` and can
+   * no longer be resumed.
+   */
+  delete(request: RpcRequest<{ sessionId: SessionId }>): Promise<RpcResponse<{ deleted: true }>>
+
 }
