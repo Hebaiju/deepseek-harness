@@ -199,6 +199,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return this.coordinator.readFrom(id, fromSeq, signal)
   }
 
+  override delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    return this.coordinator.delete(id, signal)
+  }
+
   // One method serves both public `list` and the backend hook; delegating it to
   // the coordinator would call this hook recursively.
 
@@ -234,6 +238,38 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       if (isENOENT(error)) return undefined
       throw error
     }
+  }
+
+  /**
+   * Permanently remove one session's owned directory (its log plus any
+   * session-local artifacts) across the project directories. Absent sessions
+   * resolve as `false`; a duplicate id across projects throws like every other
+   * read. A project directory left empty by the removal is dropped best-effort.
+   * @param id - persisted session id to remove.
+   * @param signal - optional cancellation for the scan and delete work.
+   * @returns whether a stored artifact was removed.
+   */
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    const path = await this.findLog(id, signal)
+    if (path === undefined) return false
+    const dir = dirname(path)
+    await rm(dir, { recursive: true, force: true })
+    signal?.throwIfAborted()
+    // Best-effort: drop a project directory that no longer holds any session
+    // directory; a concurrently removed project (ENOENT) is not an error.
+    const project = dirname(dir)
+    try {
+      const entries = await readdir(project, { withFileTypes: true })
+      signal?.throwIfAborted()
+      if (entries.length === 0) await rm(project, { recursive: true, force: true })
+    } catch (error) {
+      if (!isENOENT(error)) throw error
+    }
+    signal?.throwIfAborted()
+    return true
   }
 
   /**

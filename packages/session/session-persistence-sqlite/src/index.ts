@@ -198,6 +198,10 @@ export class SqliteSessionPersistence extends SessionPersistence implements Pers
     return this.coordinator.readFrom(id, fromSeq, signal)
   }
 
+  override delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    return this.coordinator.delete(id, signal)
+  }
+
   // One method serves both public `list` and the backend hook; delegating it to
   // the coordinator would call this hook recursively.
 
@@ -215,6 +219,33 @@ export class SqliteSessionPersistence extends SessionPersistence implements Pers
     signal?.throwIfAborted()
     const row = this.rowFor(id)
     return row === undefined ? undefined : sqliteRevision(this.storeIdentity, row)
+  }
+
+  /**
+   * Permanently remove one session's rows (metadata + events) in one
+   * transaction. The events table cascades on the sessions row, but the
+   * explicit DELETE makes the removal independent of foreign-key pragmas.
+   * Absent sessions resolve as `false`.
+   * @param id - persisted session id to remove.
+   * @param signal - optional cancellation for the delete work.
+   * @returns whether a stored session was removed.
+   */
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    await this.ready
+    signal?.throwIfAborted()
+    if (this.rowFor(id) === undefined) return false
+    this.db.exec('BEGIN')
+    try {
+      this.db.prepare('DELETE FROM events WHERE session_id = ?').run(id)
+      this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    signal?.throwIfAborted()
+    return true
   }
 
   /**

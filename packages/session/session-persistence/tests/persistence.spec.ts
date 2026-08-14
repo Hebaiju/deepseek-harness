@@ -118,6 +118,10 @@ class MemoryPersistence extends SessionPersistence implements PersistenceBackend
     return this.coordinator.readFrom(id, fromSeq, signal)
   }
 
+  override delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    return this.coordinator.delete(id, signal)
+  }
+
   // --- PersistenceBackend hooks (the Map storage primitives) ---
 
   // A Map-backed store has no torn tails, so `tornMarker` is never set.
@@ -134,6 +138,10 @@ class MemoryPersistence extends SessionPersistence implements PersistenceBackend
   async readStoredRevision(id: SessionId): Promise<SessionPersistenceRevision | undefined> {
     const entry = this.store.get(id)
     return entry === undefined ? undefined : memoryRevision(entry)
+  }
+
+  async deleteStored(id: SessionId): Promise<boolean> {
+    return this.store.delete(id)
   }
 
   async appendBatch(m: SessionHeader, events: readonly SessionEvent[], _isMaterialized: boolean): Promise<void> {
@@ -575,6 +583,34 @@ describe('PersistenceCoordinator session preparations', () => {
       await expect(coordinator.inspect(failedInspectId))
         .resolves.toMatchObject({ meta: { id: failedInspectId } })
       failedInspectGet.mockRestore()
+    } finally {
+      await fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('delete rejects a session bound to a live Session and a backend without delete support', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const backend = new ControlledBackend()
+    const liveId = SessionId('delete-live')
+    const unsupportedId = SessionId('delete-unsupported')
+    backend.store.set(liveId, { meta: meta(liveId), events: oneTurnLog() })
+    backend.store.set(unsupportedId, { meta: meta(unsupportedId), events: oneTurnLog() })
+    let coordinator!: PersistenceCoordinator<never>
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] }))
+
+    try {
+      const live = Session.create(liveId, oneTurnLog(), meta(liveId))
+      const get = vi.spyOn(ctx.sessions, 'get').mockReturnValueOnce(live)
+      await expect(coordinator.delete(liveId)).rejects.toThrow(/while it is live/)
+      get.mockRestore()
+
+      // ControlledBackend omits deleteStored: the coordinator refuses loudly.
+      await expect(coordinator.delete(unsupportedId))
+        .rejects.toThrow(/does not support deleting sessions/)
     } finally {
       await fiber.dispose()
       await ctx.fiber.dispose()

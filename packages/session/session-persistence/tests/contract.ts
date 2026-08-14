@@ -428,5 +428,56 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
         await dispose()
       }
     })
+
+    it('delete permanently removes a persisted session and is idempotent for absent ids', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = meta('delete-me', '/work')
+        await persistence.create(m)
+        await persistence.append(m.id, oneTurnLog())
+
+        await expect(persistence.delete(m.id)).resolves.toBe(true)
+        expect((await persistence.list()).map(x => x.id)).not.toContain(m.id)
+        expect((await persistence.listSnapshots()).map(s => s.header.id)).not.toContain(m.id)
+        await expect(persistence.load(m.id)).rejects.toThrow('not found')
+        await expect(persistence.inspect(m.id)).rejects.toThrow('not found')
+        await expect(persistence.readFrom(m.id, 0)).rejects.toThrow('not found')
+
+        // A second delete of the now-absent id resolves false without error.
+        await expect(persistence.delete(m.id)).resolves.toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
+
+    it('delete removes a created-but-never-appended session so its id can be created again', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = meta('delete-lazy')
+        await persistence.create(m)
+        expect((await persistence.list()).map(x => x.id)).not.toContain(m.id)
+
+        await expect(persistence.delete(m.id)).resolves.toBe(true)
+
+        await persistence.create(m)
+        await persistence.append(m.id, oneTurnLog())
+        expect((await persistence.load(m.id)).events).toEqual(oneTurnLog())
+      } finally {
+        await dispose()
+      }
+    })
+
+    it('delete rejects a pre-aborted call with the exact cancellation reason', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const reason = new Error('persistence delete cancelled')
+        const controller = new AbortController()
+        await expect(persistence.delete(SessionId('cancelled-delete'), controller.signal)).resolves.toBe(false)
+        controller.abort(reason)
+        await expect(persistence.delete(SessionId('cancelled-delete'), controller.signal)).rejects.toBe(reason)
+      } finally {
+        await dispose()
+      }
+    })
   })
 }

@@ -199,6 +199,20 @@ export interface PersistenceBackend<TornMarker = unknown> {
   list(signal?: AbortSignal): Promise<SessionHeader[]>
 
   /**
+   * Optional permanent deletion of one stored session's durable artifacts
+   * (files, rows, object-store objects). The coordinator serializes the call
+   * with the session's other operations and rejects a session still bound to a
+   * live Session; the backend performs only the physical removal. A backend
+   * that omits the hook makes {@link PersistenceCoordinator.delete} throw a
+   * clear "does not support deleting sessions" error.
+   * @param id - persisted session id to remove.
+   * @param signal - optional cancellation for backend delete work.
+   * @returns whether a durable artifact was actually removed (false when the
+   *   session was already absent).
+   */
+  deleteStored?(id: SessionId, signal?: AbortSignal): Promise<boolean>
+
+  /**
    * Optional side-effect-free artifact locator, used to point refusal
    * diagnostics ({@link SessionFormatUnsupportedError}) at the raw log.
    * Backends without one artifact per session omit it or return `undefined`.
@@ -655,6 +669,40 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     }
     // Pure lazy: record intent only. No artifact until the first append.
     this.states.set(meta.id, { meta, cursor: 0, materialized: false })
+  }
+
+  /**
+   * Permanently delete one persisted session: wait for a retiring lifecycle,
+   * run on the per-session serialization chain, reject a session still bound
+   * to a live Session, invalidate cached preparations, and remove the durable
+   * artifact through the backend.
+   * @param id - persisted session id to delete.
+   * @param signal - optional cancellation for queued and backend delete work.
+   * @returns whether a stored session was removed (false when none existed).
+   * @throws when the session is live or the backend does not support deletion.
+   */
+  async delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    await this.waitForRetirement(id, signal)
+    return this.serialize(id, () => this.deleteCore(id, signal), signal)
+  }
+
+  private async deleteCore(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    if (this.ctx.sessions.get(id) !== undefined) {
+      throw new Error(`cannot delete session "${id}" while it is live`)
+    }
+    const state = this.states.get(id)
+    if (state?.owner !== undefined) {
+      throw new Error(`cannot delete session "${id}" while it has a live persistence owner`)
+    }
+    if (this.backend.deleteStored === undefined) {
+      throw new Error(`session persistence backend "${this.backend.name}" does not support deleting sessions`)
+    }
+    const removed = await this.backend.deleteStored(id, signal)
+    signal?.throwIfAborted()
+    if (state !== undefined) this.states.delete(id)
+    this.preparations.invalidate(id)
+    return removed || state !== undefined
   }
 
   // `async` so synchronous materialization failures below reject (not throw) per

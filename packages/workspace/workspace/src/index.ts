@@ -255,6 +255,25 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
+   * Remove one session id from the registry-global archive set without
+   * touching its workspace accounting. Unlike {@link archiveSession}, the
+   * session need not exist: this is the bookkeeping cleanup for a session
+   * that was permanently deleted. An absent id resolves without writing.
+   * @param sessionId - The archived session id to forget.
+   * @returns resolution after durability.
+   */
+  unarchiveSession(sessionId: SessionId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const state = this.requireState()
+      if (!state.archivedSessionIds.includes(sessionId)) return
+      await this.setState({
+        ...state,
+        archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
+      })
+    })
+  }
+
+  /**
    * Whether a session is live, header-indexed, or present in a fresh
    * persistence listing. Only a definite miss returns false — a failing
    * `sessionPersistence.list()` propagates so storage faults never
