@@ -41,7 +41,7 @@ class FactoryOwnership {
   private accepting = true
   private readonly teardown = new AbortController()
   private readonly inactive = Promise.withResolvers<void>()
-  private readonly liveAgents = new Set<() => Promise<void>>()
+  private readonly liveAgents = new Map<SessionId, () => Promise<void>>()
   private startupTasks = new Set<Promise<void>>()
 
   constructor(private readonly fiber: Context['fiber']) {}
@@ -55,10 +55,25 @@ class FactoryOwnership {
     return this.accepting && !INACTIVE_STATES.has(this.fiber.state)
   }
 
-  /** Track one live agent's shared teardown until it has run. */
-  track(dispose: () => Promise<void>): () => void {
-    this.liveAgents.add(dispose)
-    return () => { this.liveAgents.delete(dispose) }
+  /** Track one live agent's shared teardown by session id until it has run. */
+  track(id: SessionId, dispose: () => Promise<void>): () => void {
+    this.liveAgents.set(id, dispose)
+    return () => { if (this.liveAgents.get(id) === dispose) this.liveAgents.delete(id) }
+  }
+
+  /**
+   * Stop one live agent by session id: run its memoized teardown (abort,
+   * cancel to disposed, quiescence, unregister, remove the session from the
+   * store, unwind its scope). An absent or already-untracked id resolves false.
+   * @param id - the live agent's session id.
+   * @returns whether a tracked agent was found and disposed.
+   */
+  async disposeAgent(id: SessionId): Promise<boolean> {
+    const dispose = this.liveAgents.get(id)
+    if (dispose === undefined) return false
+    this.liveAgents.delete(id)
+    await dispose()
+    return true
   }
 
   /** Join config startup work that begins before an agent exists. */
@@ -83,7 +98,7 @@ class FactoryOwnership {
     this.teardown.abort(new Error('agent loop is not active'))
     this.inactive.resolve()
     await Promise.all([
-      ...[...this.liveAgents].map(dispose => dispose()),
+      ...[...this.liveAgents.values()].map(dispose => dispose()),
       ...this.startupTasks,
     ])
   }
@@ -518,7 +533,7 @@ export class AgentLoop extends Service implements AgentFactory {
         }
       }
     })())
-    const untrack = this.ownership.track(dispose)
+    const untrack = this.ownership.track(id, dispose)
     let unfollowOwner: () => Promise<void> | void
     try {
       unfollowOwner = ownerCtx.effect(() => () => {
@@ -707,6 +722,18 @@ export class AgentLoop extends Service implements AgentFactory {
     })()
     this.ownership.trackWrapper(published)
     return published
+  }
+
+  /**
+   * Stop one live agent by session id through the factory ownership. This is
+   * the by-id teardown the session-delete path uses to make deletion hot:
+   * disposing the agent stops its loop, removes the session from the store
+   * (emitting `session/disposed`), and unwinds its scope.
+   * @param id - the live agent's session id.
+   * @returns whether a tracked agent was found and disposed.
+   */
+  disposeAgent(id: SessionId): Promise<boolean> {
+    return this.ownership.disposeAgent(id)
   }
 }
 

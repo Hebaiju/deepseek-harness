@@ -164,4 +164,20 @@ describe('Agent', () => {
       expect.stringContaining('agent event "agent/status" listener threw'),
     )
   })
+
+  it('disposeAgent stops a live agent by id and resolves false for unknown ids', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]))
+    const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    expect(ctx.agents.get(SessionId('a1'))).toBe(agent)
+    expect(ctx.sessions.get(SessionId('a1'))).toBe(agent.session)
+
+    await expect(ctx.agentLoop.disposeAgent(SessionId('a1'))).resolves.toBe(true)
+    // The teardown unregisters the agent and removes the session from the store.
+    expect(ctx.agents.get(SessionId('a1'))).toBeUndefined()
+    expect(ctx.sessions.get(SessionId('a1'))).toBeUndefined()
+
+    // A second dispose and an unknown id both resolve false.
+    await expect(ctx.agentLoop.disposeAgent(SessionId('a1'))).resolves.toBe(false)
+    await expect(ctx.agentLoop.disposeAgent(SessionId('ghost'))).resolves.toBe(false)
+  })
 })
