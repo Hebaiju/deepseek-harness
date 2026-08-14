@@ -213,6 +213,16 @@ insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly Workspac
 archiveSession(sessionId: SessionId): Promise<void>
 
 /**
+ * Remove one session id from the registry-global archive set without
+ * touching its workspace accounting. Unlike {@link archiveSession}, the
+ * session need not exist: this is the bookkeeping cleanup for a session
+ * that was permanently deleted. An absent id resolves without writing.
+ * @param sessionId - The archived session id to forget.
+ * @returns resolution after durability.
+ */
+unarchiveSession(sessionId: SessionId): Promise<void>
+
+/**
  * Resolve by canonical directory path without creating or mutating a
  * workspace. A missing path rejects during `realpath`; an existing unowned
  * directory returns `undefined`.

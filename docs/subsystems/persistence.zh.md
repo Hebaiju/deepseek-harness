@@ -377,6 +377,18 @@ abstract list(signal?: AbortSignal): Promise<SessionHeader[]>
  * @returns one header and opaque revision per materialized session without loading full logs.
  */
 abstract listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]>
+
+/**
+ * Permanently delete one persisted session, removing its durable log and any
+ * backend-owned artifacts. A session currently bound to a live Session is
+ * rejected: stop and dispose its agent first. An absent session resolves as
+ * `false` without error.
+ * @param _id - persisted session id to delete.
+ * @param signal - optional cancellation for backend delete work.
+ * @returns whether a stored session was removed.
+ * @throws when the session is live or this backend does not support deletion.
+ */
+delete(_id: SessionId, signal?: AbortSignal): Promise<boolean>
 ```
 
 Types: [SessionEvent](session.md) · [SessionId](core.md)
